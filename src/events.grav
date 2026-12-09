@@ -18,7 +18,7 @@
 // of listeners (its bases' merged in, ordered) is worked out once and then
 // read under a short lock, and listeners run outside it.
 import "std"
-import "apogee-container"
+import { Container } from "apogee-container"
 
 namespace apogee {
 
@@ -162,7 +162,7 @@ namespace apogee {
         fn discover() -> int {
             let n = 0;
             for (cls in ClassInfo.all(reflect(Listener))) {
-                if (!cls.canCreate() && cls.constructors().size() == 0) { continue; }
+                if (!cls.canCreate() && cls.constructors().isEmpty()) { continue; }
                 let h = cls.method("handle");
                 if (h == null || h.paramCount() != 1 || !h.canInvoke()) { continue; }
                 let eventClass = Str.trim(h.params);
@@ -211,7 +211,7 @@ namespace apogee {
             if (event == null) { return null; }
             if (self.deferring > 0) { self.lock.lock(); self.deferred.push(event); self.lock.unlock(); return event; }
             let name = typename(event);
-            if (self.faking && (self.fakeOnly.size() == 0 || self.fakeOnly.contains(name))) {
+            if (self.faking && (self.fakeOnly.isEmpty() || self.fakeOnly.contains(name))) {
                 self.lock.lock(); self.recorded.push(new DispatchedEvent(name, event)); self.lock.unlock();
                 return event;
             }
@@ -229,7 +229,7 @@ namespace apogee {
         }
         // A named event: every listener whose pattern matches `name`.
         fn fire(name: string, payload: any = null) {
-            if (self.faking && (self.fakeOnly.size() == 0 || self.fakeOnly.contains(name))) {
+            if (self.faking && (self.fakeOnly.isEmpty() || self.fakeOnly.contains(name))) {
                 self.lock.lock(); self.recorded.push(new DispatchedEvent(name, payload)); self.lock.unlock();
                 return;
             }
