@@ -6,6 +6,8 @@ compiler versions it builds with.
 
 ## Unreleased
 
+## 0.3.0 (2026-12-29)
+
 ### Requirements
 
 - Needs grav 1.24.0 or later, for variadic methods.
