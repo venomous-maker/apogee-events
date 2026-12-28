@@ -79,8 +79,17 @@ namespace apogee {
         constructor(name: string, event: any) { self.name = name; self.event = event; }
     }
 
+    // What one thread is holding back while its transaction() runs.
+    class HeldEvents {
+        public depth: int = 0
+        public events: Array<any> = new Array<any>()
+    }
+
     // (dispatchAsync's task.)
     async fn dispatchLater(events: Events, event: any) -> any { return events.dispatch(event); }
+
+    // (… for one a transaction holds: nothing to wait for.)
+    async fn heldBack(event: any) -> any { return event; }
 
     class Events {
         public container: Container
@@ -93,9 +102,10 @@ namespace apogee {
         private counter: int
         // Set by a queue package: queue(listenerClass, queueName, event).
         private queueHook: fn(string, string, any)
-        // While deferring (transaction()), events wait here.
-        private deferred: Array<any>
-        private deferring: int
+        // Threads inside transaction(), and what each holds back: another request's
+        // events are not this one's to hold, or to drop.
+        private held: HashMap<long, HeldEvents>
+        private holding: AtomicInt
         // fake(): record instead of telling listeners (only of `fakeOnly` when given).
         private faking: bool
         private fakeOnly: HashSet<string>
@@ -112,8 +122,8 @@ namespace apogee {
             self.lock = new Mutex();
             self.counter = 0;
             self.queueHook = null;
-            self.deferred = new Array<any>();
-            self.deferring = 0;
+            self.held = new HashMap<long, HeldEvents>();
+            self.holding = new AtomicInt(0);
             self.faking = false;
             self.fakeOnly = new HashSet<string>();
             self.recorded = new Array<DispatchedEvent>();
@@ -209,7 +219,7 @@ namespace apogee {
         // event (a StoppableEvent says whether it was stopped).
         fn dispatch(event: any) -> any {
             if (event == null) { return null; }
-            if (self.deferring > 0) { self.lock.lock(); self.deferred.push(event); self.lock.unlock(); return event; }
+            if (self.holding.get() > 0 && self.hold(event)) { return event; }
             let name = typename(event);
             if (self.faking && (self.fakeOnly.isEmpty() || self.fakeOnly.contains(name))) {
                 self.lock.lock(); self.recorded.push(new DispatchedEvent(name, event)); self.lock.unlock();
@@ -234,29 +244,53 @@ namespace apogee {
                 return;
             }
             self.lock.lock();
-            let matched = new Array<NamedEntry>();
-            for (n in self.named) { if (Events.matches(n.pattern, name)) { matched.push(n); } }
+            let matched: Array<NamedEntry> = null;
+            for (n in self.named) {
+                if (!Events.matches(n.pattern, name)) { continue; }
+                if (matched == null) { matched = new Array<NamedEntry>(); }
+                matched.push(n);
+            }
             self.lock.unlock();
-            for (n in matched) { n.run(name, payload); }
+            if (matched != null) { for (n in matched) { n.run(name, payload); } }
         }
         // Dispatches on the worker pool: the caller does not wait (await the
-        // future, or not).
-        fn dispatchAsync(event: any) -> Future<any> { return dispatchLater(self, event); }
+        // future, or not). Inside transaction() it is held like the others.
+        fn dispatchAsync(event: any) -> Future<any> {
+            return event != null && self.holding.get() > 0 && self.hold(event) ? heldBack(event) : dispatchLater(self, event);
+        }
+        // Whether this thread is inside transaction(), and so keeps `event` for later.
+        private fn hold(event: any) -> bool {
+            self.lock.lock();
+            let mine = self.held.getOr(Thread.currentId(), null);
+            self.lock.unlock();
+            if (mine != null) { mine.events.push(event); }
+            return mine != null;
+        }
 
-        // Events dispatched inside `body` are held, then dispatched in order
-        // once it returns — or dropped when it throws (dispatch after commit:
-        // run body inside a database transaction).
+        // Events this thread dispatches inside `body` are held, then dispatched in
+        // order once it returns — or dropped when it throws (dispatch after commit:
+        // run body inside a database transaction). Inside another transaction(), they
+        // wait for the outermost one; a failed inner one drops its own only.
         fn transaction(body: fn()) {
-            self.lock.lock(); self.deferring += 1; self.lock.unlock();
+            let me = Thread.currentId();
+            self.lock.lock();
+            let mine = self.held.getOr(me, null);
+            if (mine == null) { mine = new HeldEvents(); self.held.put(me, mine); self.holding.add(1); }
+            mine.depth += 1;
+            self.lock.unlock();
+            let mark = mine.events.size();
             let ok = false;
             try { body(); ok = true; }
             finally {
-                self.lock.lock();
-                self.deferring -= 1;
-                let held = new Array<any>();
-                if (self.deferring == 0) { for (e in self.deferred) { held.push(e); } self.deferred.clear(); }
-                self.lock.unlock();
-                if (ok) { for (e in held) { self.dispatch(e); } }
+                if (!ok) { while (mine.events.size() > mark) { mine.events.pop(); } }
+                mine.depth -= 1;
+                if (mine.depth == 0) {
+                    self.lock.lock();
+                    self.held.remove(me);
+                    self.holding.add(-1);
+                    self.lock.unlock();
+                    for (e in mine.events) { self.dispatch(e); }
+                }
             }
         }
 
@@ -292,18 +326,20 @@ namespace apogee {
             return out;
         }
         // "user.*" matches "user.login"; "*" matches anything; "*.created" "post.created".
+        // (Byte by byte, going back to the last `*` when a byte does not fit: no copies.)
         static fn matches(pattern: string, name: string) -> bool {
-            if (pattern == "*" || pattern == name) { return true; }
-            if (Str.indexOf(pattern, "*") < 0) { return false; }
-            let parts = Str.split(pattern, "*");
-            let pos = 0;
-            for (i, p in parts) {
-                if (p == "") { continue; }
-                let at = Str.indexOf(name[pos..], p);
-                if (at < 0 || (i == 0 && at != 0)) { return false; }
-                pos += at + p.length;
+            let p = 0;
+            let i = 0;
+            let star = -1;
+            let from = 0;
+            while (i < name.length) {
+                if (p < pattern.length && pattern[p] as int == 42) { star = p; from = i; p += 1; }
+                else if (p < pattern.length && pattern[p] == name[i]) { p += 1; i += 1; }
+                else if (star >= 0) { from += 1; i = from; p = star + 1; }
+                else { return false; }
             }
-            return Str.endsWith(pattern, "*") || pos == name.length;
+            while (p < pattern.length && pattern[p] as int == 42) { p += 1; }
+            return p == pattern.length;
         }
 
         // ── testing ────────────────────────────────────────────────────────────
@@ -314,6 +350,12 @@ namespace apogee {
             self.fakeOnly = new HashSet<string>();
             for (n in only) { self.fakeOnly.add(n); }
             self.recorded = new Array<DispatchedEvent>();
+        }
+        // The names written out: fake("app.OrderShipped", "user.login").
+        fn fake(...only: string) {
+            let names = new Array<string>();
+            for (n in only) { names.push(n); }
+            self.fake(names);
         }
         fn stopFaking() { self.faking = false; }
         fn dispatched<E>() -> Array<E> {

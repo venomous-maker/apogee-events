@@ -1,6 +1,6 @@
 name = "apogee-events"
 lib = "src/events.grav"
-grav = ">=1.15.0"
+grav = ">=1.24.0-beta.8"
 paths = ["src"]
 
 [dependencies]

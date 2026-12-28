@@ -166,3 +166,53 @@ test "fake: record instead of telling, and assert" {
     ev.dispatch(new OrderShipped(3))
     assertEq(log.text(), "heard")
 }
+
+test "transaction(): holds this thread's events only" {
+    let ev = new Events()
+    let heard = new AtomicInt(0)
+    ev.listen::<OrderShipped>(fn(e: OrderShipped) { heard.add(e.id as long) })
+    try {
+        ev.transaction(fn() {
+            ev.dispatch(new OrderShipped(1))                                             // held, then dropped
+            Thread.spawn(fn() { ev.dispatch(new OrderShipped(10)) }).join()              // another request's: told now
+            assertEq(heard.get(), 10 as long)
+            throw new StateError("rollback")
+        })
+    } catch (e: StateError) {}
+    assertEq(heard.get(), 10 as long)
+    // An inner transaction that fails drops its own events, not the outer one's.
+    ev.transaction(fn() {
+        ev.dispatch(new OrderShipped(100))
+        try { ev.transaction(fn() { ev.dispatch(new OrderShipped(5000)); throw new StateError("inner") }) } catch (e: StateError) {}
+        ev.transaction(fn() { ev.dispatch(new OrderShipped(1000)) })
+        assertEq(heard.get(), 10 as long)
+    })
+    assertEq(heard.get(), 1110 as long)
+    try { ev.transaction(fn() { ev.dispatchAsync(new OrderShipped(7)); throw new StateError("rollback") }) } catch (e: StateError) {}
+    ev.transaction(fn() { ev.dispatchAsync(new OrderShipped(90)) })
+    assertEq(heard.get(), 1200 as long)
+}
+
+test "transactions on many threads at once" {
+    let ev = new Events()
+    let heard = new AtomicInt(0)
+    ev.listen::<OrderShipped>(fn(e: OrderShipped) { heard.add(e.id as long) })
+    let ts = new Array<Thread>()
+    for (t in 0..4) {
+        ts.push(Thread.spawn(fn() {
+            for (i in 0..50) {
+                try { ev.transaction(fn() { ev.dispatch(new OrderShipped(1)); if (i % 2 == 0) { throw new StateError("no") } }) } catch (e: StateError) {}
+            }
+        }))
+    }
+    for (t in ts) { t.join() }
+    assertEq(heard.get(), 100 as long)
+}
+
+test "wildcards: repeated parts, several stars; fake by name" {
+    assertEq("${Events.matches("*.created", "a.created.created")} ${Events.matches("a*b*c", "a-b-b-c")} ${Events.matches("a*b*c", "a-c-b")} ${Events.matches("ab*ba", "aba")} ${Events.matches("*", "")} ${Events.matches("a.*", "a.")} ${Events.matches("**x", "yx")}", "true true false false true true true")
+    let ev = new Events()
+    ev.fake("user.login", "user.logout")
+    ev.fire("user.login"); ev.fire("user.seen")
+    assertEq("${ev.dispatchedNamed("user.login").size()} ${ev.dispatchedNamed("user.seen").size()}", "1 0")
+}

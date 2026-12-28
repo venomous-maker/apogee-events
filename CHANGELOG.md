@@ -6,6 +6,30 @@ compiler versions it builds with.
 
 ## Unreleased
 
+### Requirements
+
+- Needs grav 1.24.0-beta.8 or later, for variadic methods.
+
+### Added
+
+- `fake("app.OrderShipped", "user.login")`: the names written out, beside the array form.
+- `bench/events.grav`: benchmarks.
+
+### Changed
+
+- `matches()` compares names without making copies, and `fire()` makes no list when nothing
+  matches (about 1.2 times as fast then).
+
+### Fixed
+
+- `transaction()` held the events of every thread, so while one request was in a
+  transaction, another's events waited for it, and were lost when it rolled back. It now
+  holds its own thread's only.
+- A nested `transaction()` that throws, and is caught, drops its own events; the outer one
+  used to dispatch them.
+- `*.created` matches `post.created.created`: a pattern's last part was looked for at its
+  first place in the name only.
+
 ## 0.2.1 (2026-12-09)
 
 - Needs grav 1.15.0 or later: with 1.14, the standard library's `Pool` and
