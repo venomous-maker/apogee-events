@@ -1,7 +1,7 @@
 name = "apogee-events"
 lib = "src/events.grav"
-grav = ">=1.24.0-beta.8"
+grav = ">=1.24.0"
 paths = ["src"]
 
 [dependencies]
-apogee-container = "github.com/venomous-maker/apogee-container@v0.2.1"
+apogee-container = "github.com/venomous-maker/apogee-container@v0.3.0"

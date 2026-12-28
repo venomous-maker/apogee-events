@@ -8,7 +8,7 @@ compiler versions it builds with.
 
 ### Requirements
 
-- Needs grav 1.24.0-beta.8 or later, for variadic methods.
+- Needs grav 1.24.0 or later, for variadic methods.
 
 ### Added
 

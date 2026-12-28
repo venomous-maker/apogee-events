@@ -1,2 +1,2 @@
 # grav.lock: exact commits of the installed dependencies (generated; commit this file)
-apogee-container = { source = "github.com/venomous-maker/apogee-container", version = "v0.2.1", commit = "3f1b948d5a2be9d90b5487122685557ebd42fbb1" }
+apogee-container = { source = "github.com/venomous-maker/apogee-container", version = "v0.3.0", commit = "5b19d867be18c13507997a4942d7c330fb436877" }
