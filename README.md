@@ -52,10 +52,11 @@ not told.
 - `dispatch(event)` tells them now and returns the event; `fire(name, payload)`
   a named event.
 - `dispatchAsync(event)` runs it on the worker pool (a `Future`).
-- `transaction(body)` holds the events dispatched inside `body` and
+- `transaction(body)` holds the events its thread dispatches inside `body` and
   dispatches them, in order, once it returns, or drops them when it throws:
   run it around a database transaction to tell listeners only about what was
-  committed.
+  committed. Other threads' events are not held. Nested, they wait for the
+  outermost one.
 - A listener class whose `shouldQueue()` is true goes to the queue hook
   (`queueUsing(hook)`, which apogee-queue sets) with its `queue()` name,
   instead of running during dispatch.
@@ -63,7 +64,7 @@ not told.
 ## Testing
 
 ```typescript
-events.fake()                       // or fake(["app.OrderShipped"]): only those
+events.fake()                       // or fake("app.OrderShipped"): only those
 checkout()
 events.assertDispatched::<OrderShipped>(1)
 events.assertNotDispatched::<OrderCancelled>()
