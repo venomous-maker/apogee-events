@@ -1,0 +1,26 @@
+// grav bench bench/events.grav — what telling listeners costs: by class, by name.
+import "std"
+import "../src/events.grav"
+use apogee.*
+
+class Shipped { public id: int  constructor(id: int) { self.id = id } }
+class Unheard { public id: int = 1 }
+class B {
+    static n: long = 0
+    static events: Events = B.make()
+    static shipped: Shipped = new Shipped(1)
+    static unheard: Unheard = new Unheard()
+    static fn make() -> Events {
+        let ev = new Events()
+        ev.listen::<Shipped>(fn(e: Shipped) { B.n += e.id })
+        ev.on("user.*", fn(name: string, payload: any) { B.n += 1 })
+        ev.on("*.created", fn(name: string, payload: any) { B.n += 1 })
+        ev.on("cache.hit", fn(name: string, payload: any) { B.n += 1 })
+        return ev
+    }
+}
+bench "dispatch, one listener" { B.events.dispatch(B.shipped) }
+bench "dispatch, none" { B.events.dispatch(B.unheard) }
+bench "fire, one of three patterns" { B.events.fire("user.login") }
+bench "fire, none of three" { B.events.fire("order.shipped") }
+bench "transaction, one event" { B.events.transaction(fn() { B.events.dispatch(B.shipped) }) }
